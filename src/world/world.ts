@@ -6,6 +6,7 @@ import { ZONES, type ZoneId } from "../content/games";
 import { avatar, model } from "../models";
 import { bake, box, cached, cone, cyl, extrude, grp, instanced, sph, starPoints, tor } from "../models/kit";
 import { textPlane } from "../core/text";
+import { PathFinder, type Point, type Solid } from "./path";
 import { addLights, gradientTexture } from "../games/stage";
 
 export type PlaceId = ZoneId | "garden" | "book" | "tree";
@@ -57,7 +58,10 @@ export class World implements View {
   places: Place[] = [];
   /** 標題畫面時鏡頭繞著島慢慢轉 */
   title = true;
+  /** 要去的地方；path 是繞過障礙後依序要走的點，null 代表還沒算 */
   private target: THREE.Vector3 | null = null;
+  private path: Point[] | null = null;
+  private finder: PathFinder;
   private goal: Place | null = null;
   private look = new THREE.Vector3(0, 1, 4);
   private sun: THREE.DirectionalLight;
@@ -66,7 +70,7 @@ export class World implements View {
   private keys = new Set<string>();
   private marker: THREE.Mesh;
   private dragging = false;
-  private solids: { x: number; z: number; r: number }[] = [];
+  private solids: Solid[] = [];
   private clouds: THREE.Object3D[] = [];
   private critters: { o: THREE.Object3D; home: THREE.Vector3; to: THREE.Vector3; wait: number; fly: number }[] = [];
   private portrait = false;
@@ -82,6 +86,7 @@ export class World implements View {
     for (const z of ZONES) this.buildZone(z.id);
     this.buildCenter();
     this.scatter();
+    this.finder = new PathFinder(this.solids, R + 1.5);
     this.hero = avatar(o.avatar, 2);
     const start = this.places.find((p) => p.id === o.start);
     if (start) { const d = start.pos.clone().normalize(); this.hero.position.copy(start.pos).addScaledVector(d, -(start.r + 1)); }
@@ -276,9 +281,11 @@ export class World implements View {
     this.goal = p;
     const from = this.hero.position.clone().sub(p.pos).setY(0);
     if (id !== "tree") from.lerp(p.pos.clone().negate().setLength(from.length()), 0.8);
-    this.target = p.pos.clone().add(from.setLength(p.r + 1));
+    this.goTo(p.pos.clone().add(from.setLength(p.r + 1)));
     this.marker.visible = false;
   }
+
+  private goTo(v: THREE.Vector3) { this.target = v; this.path = null; }
 
   private ground(p: PointerInfo) {
     const v = p.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
@@ -307,7 +314,7 @@ export class World implements View {
   private setTarget(p: PointerInfo) {
     const v = this.ground(p);
     if (!v) return;
-    this.target = v;
+    this.goTo(v);
     this.marker.position.copy(v).setY(0.15);
     this.marker.visible = true;
   }
@@ -351,22 +358,25 @@ export class World implements View {
     const h = this.hero;
     if (this.keys.size) {
       const v = new THREE.Vector3((this.keys.has("ArrowRight") ? 1 : 0) - (this.keys.has("ArrowLeft") ? 1 : 0), 0, (this.keys.has("ArrowDown") ? 1 : 0) - (this.keys.has("ArrowUp") ? 1 : 0));
-      if (v.lengthSq()) { this.goal = null; this.marker.visible = false; this.target = h.position.clone().setY(0).add(v.setLength(1.2)); }
+      if (v.lengthSq()) { this.goal = null; this.marker.visible = false; this.goTo(h.position.clone().setY(0).add(v.setLength(3))); }
     }
     if (this.target) {
-      const d = this.target.clone().sub(h.position).setY(0);
-      const len = d.length();
-      if (len < 0.25) this.arrive();
+      const path = (this.path ??= this.finder.find(h.position, this.target));
+      let left = 0;
+      for (let i = 0, at: Point = h.position; i < path.length; at = path[i++]) left += Math.hypot(path[i].x - at.x, path[i].z - at.z);
+      if (left < 0.25) this.arrive();
       else {
-        d.normalize();
-        const stepLen = Math.min(len, dt * (len > 9 ? 11 : 7.5));
-        const before = h.position.clone().setY(0);
-        h.position.addScaledVector(d, stepLen);
-        this.avoid(h.position, d, stepLen);
-        const r = Math.hypot(h.position.x, h.position.z);
-        if (r > R + 1.6) { h.position.x *= (R + 1.6) / r; h.position.z *= (R + 1.6) / r; }
-        const moved = h.position.clone().setY(0).distanceTo(before);
-        if (moved < stepLen * 0.15) this.arrive();
+        const d = new THREE.Vector3();
+        let step = Math.min(left, dt * (left > 9 ? 11 : 7.5));
+        while (step > 1e-4 && path.length) {
+          d.set(path[0].x - h.position.x, 0, path[0].z - h.position.z);
+          const len = d.length(), go = Math.min(len, step);
+          d.normalize();
+          h.position.addScaledVector(d, go);
+          step -= go;
+          if (go >= len - 1e-4 && path.length > 1) path.shift();
+          else break;
+        }
         const want = Math.atan2(d.x, d.z);
         let turn = want - h.rotation.y;
         turn = Math.atan2(Math.sin(turn), Math.cos(turn));
@@ -384,21 +394,9 @@ export class World implements View {
     if (this.marker.visible) { const s = 1 + Math.sin(time * 6) * 0.12; this.marker.scale.set(s, 1, s); if (!this.target) this.marker.visible = false; }
   }
 
-  /** 碰到建築時沿著邊緣繞過去。 */
-  private avoid(p: THREE.Vector3, dir: THREE.Vector3, stepLen: number) {
-    for (const s of this.solids) {
-      if (this.goal && this.goal.pos.x === s.x && this.goal.pos.z === s.z) continue;
-      const dx = p.x - s.x, dz = p.z - s.z, d = Math.hypot(dx, dz) || 0.001, min = s.r + 0.6;
-      if (d >= min) continue;
-      const side = dx * dir.z - dz * dir.x > 0 ? 1 : -1;
-      const nx = dx / d, nz = dz / d;
-      p.x = s.x + nx * min + nz * side * stepLen;
-      p.z = s.z + nz * min - nx * side * stepLen;
-    }
-  }
-
   private arrive() {
     this.target = null;
+    this.path = null;
     const goal = this.goal;
     this.goal = null;
     if (!goal) return;

@@ -99,3 +99,33 @@ test("家長頁需要長按和算式", async ({ page }) => {
   await page.click(".sheet .go");
   await expect(page.locator(".sheet")).toContainText("家長頁");
 });
+
+test("在島上走路不會被樹或建築卡住", async ({ page }) => {
+  await open(page);
+  await page.click(".kid");
+  const stuck = await page.evaluate(() => {
+    const w = window.__sprout.world, step = w.update.bind(w), bad: string[] = [];
+    // 停掉畫面，直接快轉走路
+    w.update = () => {};
+    let arrived = "";
+    w.o.onPlace = (id: string) => { arrived = id; };
+    const walk = () => { for (let t = 0; w.target && t < 20; t += 1 / 30) step(1 / 30, t); return !w.target; };
+    for (const a of w.places) for (const b of w.places) {
+      if (a === b) continue;
+      w.walkTo(a.id);
+      walk();
+      w.walkTo(b.id);
+      if (!walk() || arrived !== b.id) bad.push(`${a.id} 到 ${b.id}`);
+    }
+    // 點在每棵樹上，和每棵樹的正後方
+    for (const s of w.solids) for (const k of [0, 2]) {
+      w.goal = null;
+      w.goTo(w.hero.position.clone().set(s.x, 0, s.z - k * s.r));
+      if (!walk()) bad.push(`樹 ${s.x.toFixed(1)},${s.z.toFixed(1)}`);
+      const p = w.hero.position;
+      if (w.solids.some((q: { x: number; z: number; r: number }) => Math.hypot(q.x - p.x, q.z - p.z) < q.r + 0.5)) bad.push(`穿進樹裡 ${s.x.toFixed(1)}`);
+    }
+    return bad;
+  });
+  expect(stuck).toEqual([]);
+});
