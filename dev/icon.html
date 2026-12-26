@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>圖示</title>
+<style>body{margin:0}canvas{display:block}</style><canvas id="c" width="512" height="512"></canvas>
+<script type="module">
+// 用遊戲裡的 3D 角色畫出 App 圖示：開啟 /dev/icon.html 後截下 512×512
+import * as THREE from "three";
+import { avatar } from "/src/models/index.ts";
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById("c"), antialias: true });
+r.setSize(512, 512, false);
+const s = new THREE.Scene();
+s.background = new THREE.Color("#8fd8f2");
+const hero = avatar("koala", 2.25);
+hero.rotation.y = -0.22;
+s.add(hero, new THREE.HemisphereLight("#ffffff", "#cfe8a8", 2.2));
+const sun = new THREE.DirectionalLight("#fff3d8", 2.4);
+sun.position.set(-3, 5, 6);
+const hill = new THREE.Mesh(new THREE.SphereGeometry(6, 64, 32), new THREE.MeshStandardMaterial({ color: "#7ccb5c", roughness: 1 }));
+hill.position.set(0, -5.72, -1.5);
+s.add(sun, hill);
+const box = new THREE.Box3().setFromObject(hero), mid = (box.min.y + box.max.y) / 2;
+const cam = new THREE.PerspectiveCamera(24, 1, 0.1, 50);
+cam.position.set(0, mid + 0.4, 8.2);
+cam.lookAt(0, mid - 0.02, 0);
+r.render(s, cam);
+document.title = "ready";
+</script>

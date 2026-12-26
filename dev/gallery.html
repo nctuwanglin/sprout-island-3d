@@ -1,0 +1,9 @@
+<!doctype html><body style="margin:0"><canvas id=c width=1500 height=1000></canvas>
+<script type=module>
+import * as THREE from "three"; import {MODEL_KEYS,model} from "/src/models/index.ts";
+const r=new THREE.WebGLRenderer({canvas:c,antialias:true,preserveDrawingBuffer:true});r.setSize(1500,1000);
+const s=new THREE.Scene();s.background=new THREE.Color("#d8ecf5");s.add(new THREE.HemisphereLight("#fff","#d8c8e8",2.2));const l=new THREE.DirectionalLight("#fff4e0",2.4);l.position.set(3,6,5);s.add(l);
+const cam=new THREE.PerspectiveCamera(25,1.5,1,100);const cols=13,rows=Math.ceil(MODEL_KEYS.length/cols);
+MODEL_KEYS.forEach((k,i)=>{const m=model(k,1.5);m.position.set((i%cols-(cols-1)/2)*1.75,((rows-1)/2-Math.floor(i/cols))*1.75-.75,0);s.add(m)});
+cam.position.set(0,5,34);cam.lookAt(0,0,0);r.render(s,cam);document.title="ok"
+</script>
